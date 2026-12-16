@@ -2,7 +2,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AppShell } from "@/components/app-shell";
 import { Button } from "@/components/ui/button";
+import { WalletAccountConfirmationDialog } from "@/components/wallet-account-confirmation-dialog";
 import { validatePublicationRequest } from "@/lib/wallet/policy";
+import {
+  createWalletAccountState,
+  updateWalletAccount,
+  acknowledgeWalletAccountChange,
+  type WalletAccount,
+} from "@/lib/wallet/account-context";
 
 type SigningState = "idle" | "signing" | "signed" | "error";
 
@@ -10,6 +17,14 @@ export default function WalletPage() {
   const [connectionState, setConnectionState] = useState("disconnected");
   const [signingState, setSigningState] = useState<SigningState>("idle");
   const [signingError, setSigningError] = useState<string | null>(null);
+  const [currentAccount, setCurrentAccount] = useState<WalletAccount | null>(
+    null
+  );
+  const [confirmDialogOpen, setConfirmDialogOpen] = useState(false);
+  const [pendingAccount, setPendingAccount] = useState<WalletAccount | null>(
+    null
+  );
+  const walletAccountStateRef = useRef(createWalletAccountState());
   const signingAbortControllerRef = useRef<AbortController | null>(null);
   const signingPromptIdRef = useRef<string | null>(null);
 
@@ -37,6 +52,56 @@ export default function WalletPage() {
       signingPromptIdRef.current = null;
     }
   }, [connectionState]);
+
+  // Handle wallet account changes with confirmation
+  const handleAccountChange = useCallback(
+    (newAccount: WalletAccount) => {
+      walletAccountStateRef.current = updateWalletAccount(
+        walletAccountStateRef.current,
+        newAccount
+      );
+
+      if (walletAccountStateRef.current.hasChanged) {
+        // If we're in the middle of a signing operation, show confirmation
+        if (signingState === "signing" || signingState === "signed") {
+          setPendingAccount(newAccount);
+          setConfirmDialogOpen(true);
+        } else {
+          // Just update the current account without confirmation
+          setCurrentAccount(newAccount);
+          walletAccountStateRef.current = acknowledgeWalletAccountChange(
+            walletAccountStateRef.current
+          );
+        }
+      } else {
+        // Initial connection or same account update
+        setCurrentAccount(newAccount);
+      }
+    },
+    [signingState]
+  );
+
+  // Confirm wallet account change
+  const handleConfirmAccountChange = useCallback(() => {
+    if (pendingAccount) {
+      setCurrentAccount(pendingAccount);
+      walletAccountStateRef.current = acknowledgeWalletAccountChange(
+        walletAccountStateRef.current
+      );
+      setConfirmDialogOpen(false);
+      setPendingAccount(null);
+      // Cancel any ongoing signing since the account changed
+      setSigningState("idle");
+      setSigningError(null);
+    }
+  }, [pendingAccount]);
+
+  // Cancel wallet account change
+  const handleCancelAccountChange = useCallback(() => {
+    setConfirmDialogOpen(false);
+    setPendingAccount(null);
+    walletAccountStateRef.current = createWalletAccountState();
+  }, []);
 
   const handleSign = useCallback(async () => {
     // Prevent duplicate signing prompts
@@ -108,6 +173,13 @@ export default function WalletPage() {
       title="Wallet ownership"
       description="Connect a browser wallet only for an explicitly approved publication action."
     >
+      <WalletAccountConfirmationDialog
+        isOpen={confirmDialogOpen}
+        previousAccount={walletAccountStateRef.current.previousAccount}
+        currentAccount={pendingAccount}
+        onConfirm={handleConfirmAccountChange}
+        onCancel={handleCancelAccountChange}
+      />
       <section className="max-w-xl rounded-lg border border-line bg-surface p-6 shadow-panel">
         <p className="text-sm text-muted">
           Runner identities and secret keys never enter the browser.
@@ -123,16 +195,29 @@ export default function WalletPage() {
 
         <Button
           className="mt-5"
-          onClick={() => setConnectionState("connected")}
+          onClick={() => {
+            const newAccount: WalletAccount = {
+              address: "0x" + "a".repeat(40),
+              chainId: "1",
+              timestamp: Date.now(),
+            };
+            setConnectionState("connected");
+            handleAccountChange(newAccount);
+          }}
           disabled={connectionState === "connected"}
         >
           {connectionState === "connected" ? "Wallet connected" : "Connect wallet"}
         </Button>
 
-        {connectionState === "connected" && (
-          <p className="mt-4 text-sm text-emerald-700">
-            Address ownership verified. Review the payload before signing.
-          </p>
+        {connectionState === "connected" && currentAccount && (
+          <div className="mt-4 space-y-2">
+            <p className="text-sm text-emerald-700">
+              Address ownership verified. Review the payload before signing.
+            </p>
+            <p className="text-xs text-muted break-all">
+              Connected: {currentAccount.address}
+            </p>
+          </div>
         )}
 
         {connectionState === "connected" && signingState !== "signed" && (

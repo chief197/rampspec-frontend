@@ -5,6 +5,7 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 
 import { AppShell } from "@/components/app-shell";
 import { Button } from "@/components/ui/button";
+import { WalletAccountConfirmationDialog } from "@/components/wallet-account-confirmation-dialog";
 import { useOrganization } from "@/components/organization-context";
 import { ApiClient, ApiError } from "@/lib/api";
 import {
@@ -13,6 +14,12 @@ import {
   type ReferenceRunResult,
 } from "@/lib/runs/reference";
 import { clearDraft } from "@/lib/runs/draft";
+import {
+  createWalletAccountState,
+  updateWalletAccount,
+  acknowledgeWalletAccountChange,
+  type WalletAccount,
+} from "@/lib/wallet/account-context";
 
 const ids = {
   organization: "organization_00000000-0000-4000-8000-000000000001",
@@ -36,9 +43,17 @@ export default function SubmitRunPage() {
   const [error, setError] = useState<string>();
   const [state, setState] = useState<SubmitState>("idle");
   const [pollingAttempt, setPollingAttempt] = useState(0);
+  const [currentAccount, setCurrentAccount] = useState<WalletAccount | null>(
+    null
+  );
+  const [confirmDialogOpen, setConfirmDialogOpen] = useState(false);
+  const [pendingAccount, setPendingAccount] = useState<WalletAccount | null>(
+    null
+  );
   
   const abortControllerRef = useRef<AbortController | null>(null);
   const currentOrgRef = useRef(ids.organization);
+  const walletAccountStateRef = useRef(createWalletAccountState());
 
   const client = useMemo(
     () =>
@@ -75,6 +90,62 @@ export default function SubmitRunPage() {
       currentOrgRef.current = newOrgId;
     }
   }, [ids.organization]);
+
+  // Handle wallet account changes with confirmation during workflow
+  const handleAccountChange = (newAccount: WalletAccount | null) => {
+    if (newAccount === null) {
+      setCurrentAccount(null);
+      return;
+    }
+
+    walletAccountStateRef.current = updateWalletAccount(
+      walletAccountStateRef.current,
+      newAccount
+    );
+
+    if (walletAccountStateRef.current.hasChanged) {
+      // If we're in the middle of a workflow operation, show confirmation
+      if (state === "submitting" || state === "polling") {
+        setPendingAccount(newAccount);
+        setConfirmDialogOpen(true);
+      } else {
+        // Just update the current account without confirmation
+        setCurrentAccount(newAccount);
+        walletAccountStateRef.current = acknowledgeWalletAccountChange(
+          walletAccountStateRef.current
+        );
+      }
+    } else {
+      // Initial connection or same account update
+      setCurrentAccount(newAccount);
+    }
+  };
+
+  // Confirm wallet account change
+  const handleConfirmAccountChange = () => {
+    if (pendingAccount) {
+      setCurrentAccount(pendingAccount);
+      walletAccountStateRef.current = acknowledgeWalletAccountChange(
+        walletAccountStateRef.current
+      );
+      setConfirmDialogOpen(false);
+      setPendingAccount(null);
+      // Cancel polling since account changed
+      if (abortControllerRef.current) {
+        abortControllerRef.current.abort();
+        abortControllerRef.current = null;
+      }
+      setState("idle");
+      setError("Workflow cancelled due to account change. Please restart.");
+    }
+  };
+
+  // Cancel wallet account change
+  const handleCancelAccountChange = () => {
+    setConfirmDialogOpen(false);
+    setPendingAccount(null);
+    walletAccountStateRef.current = createWalletAccountState();
+  };
 
   async function startPolling(runId: string) {
     setState("polling");
@@ -186,6 +257,13 @@ export default function SubmitRunPage() {
       title="Run the SEP-1 reference check"
       description="Probe an approved target and receive a backend-generated evidence summary."
     >
+      <WalletAccountConfirmationDialog
+        isOpen={confirmDialogOpen}
+        previousAccount={walletAccountStateRef.current.previousAccount}
+        currentAccount={pendingAccount}
+        onConfirm={handleConfirmAccountChange}
+        onCancel={handleCancelAccountChange}
+      />
       <div className="grid max-w-4xl gap-5 lg:grid-cols-[minmax(0,1fr)_320px]">
         <form
           onSubmit={submit}
