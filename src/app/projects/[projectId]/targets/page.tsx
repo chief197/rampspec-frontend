@@ -4,6 +4,9 @@ import { useCallback, useEffect, useState } from "react";
 import { AppShell } from "@/components/app-shell";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { PaginationControls } from "@/components/ui/pagination-controls";
+import { ConfirmationDialog } from "@/components/ui/confirmation-dialog";
+import { TargetArchivalImpact } from "@/components/target-archival-impact";
+import { ErrorState, LoadingState } from "@/components/feedback-state";
 import type { Target } from "@/lib/domain/types";
 import { targets as fixtureTargets } from "@/lib/domain/fixtures";
 
@@ -17,6 +20,10 @@ export default function TargetsPage({ params }: { params: Promise<{ projectId: s
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | undefined>();
   const [hasMore, setHasMore] = useState(false);
+  const [archivalDialogOpen, setArchivalDialogOpen] = useState(false);
+  const [targetToArchive, setTargetToArchive] = useState<Target | null>(null);
+  const [isArchiving, setIsArchiving] = useState(false);
+  const [archiveError, setArchiveError] = useState<string | undefined>();
 
   // Extract projectId from params
   useEffect(() => {
@@ -83,6 +90,46 @@ export default function TargetsPage({ params }: { params: Promise<{ projectId: s
     setPreviousCursors(newPreviousCursors);
     setCurrentCursor(prevCursor === "0" ? undefined : prevCursor);
   }, [previousCursors]);
+
+  const handleArchiveClick = useCallback((target: Target) => {
+    setTargetToArchive(target);
+    setArchivalDialogOpen(true);
+    setArchiveError(undefined);
+  }, []);
+
+  const handleArchiveConfirm = useCallback(async () => {
+    if (!targetToArchive) return;
+
+    setIsArchiving(true);
+    setArchiveError(undefined);
+
+    try {
+      // Simulate API call to archive target
+      await new Promise((resolve) => setTimeout(resolve, 500));
+
+      // Update the target status to archived
+      setTargets((prevTargets) =>
+        prevTargets.map((t) =>
+          t.id === targetToArchive.id ? { ...t, status: "archived" as any } : t
+        )
+      );
+
+      setArchivalDialogOpen(false);
+      setTargetToArchive(null);
+    } catch (err) {
+      setArchiveError(
+        err instanceof Error ? err.message : "Failed to archive target"
+      );
+    } finally {
+      setIsArchiving(false);
+    }
+  }, [targetToArchive]);
+
+  const handleArchiveCancel = useCallback(() => {
+    setArchivalDialogOpen(false);
+    setTargetToArchive(null);
+    setArchiveError(undefined);
+  }, []);
 
   if (!projectId) {
     return (
@@ -152,6 +199,14 @@ export default function TargetsPage({ params }: { params: Promise<{ projectId: s
                   >
                     Discover
                   </a>
+                  {target.status === "active" && (
+                    <button
+                      onClick={() => handleArchiveClick(target)}
+                      className="rounded-md border border-warning px-3 py-2 text-sm font-semibold text-warning hover:bg-yellow-50"
+                    >
+                      Archive
+                    </button>
+                  )}
                 </div>
               </article>
             ))}
@@ -168,6 +223,31 @@ export default function TargetsPage({ params }: { params: Promise<{ projectId: s
           )}
         </>
       )}
+
+      <ConfirmationDialog
+        open={archivalDialogOpen}
+        title="Archive target?"
+        description={
+          targetToArchive ? (
+            <div className="space-y-4">
+              <TargetArchivalImpact target={targetToArchive} />
+              {archiveError && (
+                <div className="rounded-md border border-red-300 bg-red-50 p-3 text-sm text-red-700">
+                  {archiveError}
+                </div>
+              )}
+            </div>
+          ) : (
+            "Loading..."
+          )
+        }
+        confirmLabel="Archive target"
+        cancelLabel="Cancel"
+        variant="destructive"
+        isLoading={isArchiving}
+        onConfirm={handleArchiveConfirm}
+        onCancel={handleArchiveCancel}
+      />
     </AppShell>
   );
 }
